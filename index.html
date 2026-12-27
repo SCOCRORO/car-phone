@@ -48,7 +48,7 @@ progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min
 <div class="card hide" id="devcard"><h2>Logs and signal list</h2><p class="dim" id="devtext">Downloads what the car has: its signal list, or what an app recorded. The car must be on and online.</p>
 <div id="devbtns"></div></div>
 
-<div class="card"><progress id="prog" max="1" value="0" class="hide"></progress><div id="msg" class="msg dim">Pick a picture or video above, then tap Send. The car must be on and online.</div></div>
+<div class="card"><progress id="prog" max="1" value="0" class="hide"></progress><div id="msg" class="msg dim">Pick a picture or video above, then tap Send. The car must be on and online.</div><div id="filebox"></div></div>
 <div class="dim">Sent end to end encrypted through a relay, with a key only your car and its QR code have. Nothing is kept on this page's server.</div>
 </div>
 <script>
@@ -295,8 +295,23 @@ function send(kind, bytes, extra, packed) {
   }).then(function () { prog(1); var where = SIZES[TARGET].name; say(kind === 'loc' ? 'Done: the car shows the weather where you are.' : kind === 'clear' ? 'Removed from the ' + where + '.' : kind === 'clip' ? 'Done: the clip plays on the ' + where + ' in Park.' : 'Done: it is on the ' + where + '.', 'ok'); },
     function (e) { prog(null); say(e.message || String(e), 'bad'); }).then(function () { busy(false); });
 }
+// a file from the car, handed over with the phone's own share sheet (WhatsApp, Mail, Save to Files). An iPhone opens a plain
+// download as a blob: address that works nowhere else, and it allows sharing only straight from a tap: so, a button for it
+function offerFile(blob, name) {
+  var type = /\.txt$/.test(name) ? 'text/plain' : 'application/json', kb = Math.round(blob.size / 1024), file = null, box = $('filebox');
+  // sent as .txt either way: an iPhone does not share a .json file
+  try { file = new File([blob], name.replace(/\.json$/, '.txt'), { type: 'text/plain' }); } catch (e) {}
+  var can = false; try { can = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) {}
+  function save() { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([blob], { type: type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); say('Saved ' + name + ' (' + kb + ' KB)', 'ok'); }
+  box.textContent = '';
+  if (!can) { save(); return; }
+  var b = document.createElement('button'); b.className = 'go'; b.textContent = 'Share or save the file';
+  b.onclick = function () { navigator.share({ files: [file] }).then(function () { say('Shared ' + file.name, 'ok'); }, function (e) { if (e.name !== 'AbortError') { say('This phone could not share it: saving it instead', 'dim'); save(); } }); };
+  box.appendChild(b); say('The file is here (' + kb + ' KB). Tap the button to send it (WhatsApp, Mail) or to save it in Files.', 'ok');
+  b.scrollIntoView({ block: 'center' });
+}
 function getCatalog(file, saveAs, btn) {
-  busy(true); btn.disabled = true; var since = Math.floor(Date.now() / 1000) - 5, id = Math.random().toString(36).slice(2, 10), key;
+  $('filebox').textContent = ''; busy(true); btn.disabled = true; var since = Math.floor(Date.now() / 1000) - 5, id = Math.random().toString(36).slice(2, 10), key;
   crypto.subtle.importKey('raw', link.raw, 'AES-GCM', false, ['encrypt', 'decrypt']).then(function (k) { key = k;
     var head = new TextEncoder().encode(JSON.stringify({ v: 1, id: id, kind: 'catalog', file: file, part: 0, parts: 1, total: 0, z: 0 }));
     var plain = new Uint8Array(4 + head.length); new DataView(plain.buffer).setUint32(0, head.length, true); plain.set(head, 4);
@@ -312,8 +327,7 @@ function getCatalog(file, saveAs, btn) {
   .then(function (ab) { var b = new Uint8Array(ab);
     return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: AAD, tagLength: 128 }, key, b.slice(12)).then(null, function () { throw new Error('It did not open with this link\'s key'); }); })
   .then(function (z) { var ds = new DecompressionStream('deflate'), w = ds.writable.getWriter(); w.write(new Uint8Array(z)); w.close(); return new Response(ds.readable).blob(); })
-  .then(function (blob) { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([blob], { type: /\.txt$/.test(saveAs) ? 'text/plain' : 'application/json' })); a.download = saveAs; document.body.appendChild(a); a.click();
-    prog(1); say('Saved ' + saveAs + ' (' + Math.round(blob.size / 1024) + ' KB)', 'ok'); },
+  .then(function (blob) { prog(1); offerFile(blob, saveAs); },
     function (e) { prog(null); say(e.message || String(e), 'bad'); }).then(function () { busy(false); btn.disabled = false; });
 }
 (SIZES[TARGET] && SIZES[TARGET].files || []).forEach(function (f) {
