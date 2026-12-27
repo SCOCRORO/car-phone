@@ -36,7 +36,7 @@ progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min
 <div class="row"><div><label>Left / right</label><input id="px" type="range" min="-1" max="1" step="0.01" value="0"></div><div><label>Up / down</label><input id="py" type="range" min="-1" max="1" step="0.01" value="0"></div></div>
 <button class="go" id="psend">Send the picture</button><button class="go rm" data-rm="pic">Remove the picture from the car</button></div>
 
-<div class="card hide" id="t-clip"><h2 id="vt">A video clip for Showcase</h2><div class="dim">Up to 10 seconds. It plays only while the car is in Park.</div>
+<div class="card hide" id="t-clip"><h2 id="vt">A video clip for Showcase</h2><div class="dim">Up to <span id="vmax">10</span> seconds. It plays only while the car is in Park, and takes the place of the clip sent before.</div>
 <input id="vf" type="file" accept="video/*"><canvas id="vc"></canvas>
 <label>Start at <span id="vst">0.0</span> s</label><input id="vs" type="range" min="0" max="0" step="0.1" value="0">
 <label>Length <span id="vlt">10</span> s</label><input id="vl" type="range" min="1" max="10" step="0.5" value="10">
@@ -110,6 +110,10 @@ function readLink() {
 }
 link = readLink(); if (link) RELAY = link.relay;
 TARGET = link ? link.target : 'cluster'; PIC = SIZES[TARGET].pic || [16, 16]; VID = SIZES[TARGET].vid || [16, 16];
+// the car's app has 100 MB of disk for itself and everything sent to it, and stops when it runs out. A clip is kept unpacked
+// there: 4 MB a second at 640 x 360, so 6 seconds at most (the HUD's small one: 1 MB a second, 10 seconds)
+if (VID[0] >= 640) MAXS = 6;
+['vmax', 'vlt'].forEach(function (i) { $(i).textContent = MAXS; }); $('vl').max = MAXS; $('vl').value = MAXS;
 function say(t, cls) { var m = $('msg'); m.className = 'msg ' + (cls || ''); m.textContent = t; }
 function prog(v) { var p = $('prog'); if (v === null) { p.classList.add('hide'); return; } p.classList.remove('hide'); p.value = v; }
 function busy(on) { ['psend', 'vsend'].forEach(function (i) { $(i).disabled = on; }); Array.prototype.forEach.call(document.querySelectorAll('.rm'), function (b) { b.disabled = on; }); }
@@ -273,6 +277,8 @@ function fitClip(c) {
   }
   return pack();
 }
+// the clip before it is taken off the car first: both at once do not fit there. False when the car did not answer
+function makeRoom() { return send('clear', new Uint8Array(0), { what: 'clip' }).then(function () { return / ok$/.test($('msg').className); }); }
 function send(kind, bytes, extra, packed) {
   busy(true); var since = Math.floor(Date.now() / 1000) - 5, id = Math.random().toString(36).slice(2, 10);
   return crypto.subtle.importKey('raw', link.raw, 'AES-GCM', false, ['encrypt', 'decrypt']).then(function (key) {
@@ -345,7 +351,7 @@ $('wxsend').onclick = function () {
 ['psend', 'vsend'].forEach(function (i) { $(i).textContent += ' to the ' + SIZES[TARGET].name; });
 $('psend').onclick = function () { var px = picPixels(); if (!px) return say('Pick a picture first', 'bad'); send('pic', px); };
 $('vsend').onclick = function () { if (!vid.src || !vid.duration) return say('Pick a video first', 'bad'); busy(true);
-  makeClip().then(fitClip).then(function (c) { return send('clip', c.bytes, { frames: c.frames }, c.packed).then(function () { if (c.cut && /ok/.test($('msg').className)) say($('msg').textContent + ' Shortened to ' + (c.frames / FPS).toFixed(1) + ' s, so that it fits in the car.', 'ok'); }); }, function () { prog(null); busy(false); say('This phone could not read the video. Pick it again, or try a shorter one', 'bad'); }); };
+  makeClip().then(fitClip).then(function (c) { return makeRoom().then(function (ok) { if (ok) return c; throw new Error('room'); }); }).then(function (c) { return send('clip', c.bytes, { frames: c.frames }, c.packed).then(function () { if (c.cut && /ok/.test($('msg').className)) say($('msg').textContent + ' Shortened to ' + (c.frames / FPS).toFixed(1) + ' s, so that it fits in the car.', 'ok'); }); }, function (e) { if (e && e.message === 'room') return; prog(null); busy(false); say('This phone could not read the video. Pick it again, or try a shorter one', 'bad'); }); };
 
 if (!link) $('nolink').classList.remove('hide'); else {
   $('app').classList.remove('hide'); $('who').textContent = 'Sending to the ' + SIZES[TARGET].name + ' · ' + link.topic.slice(2, 8);
