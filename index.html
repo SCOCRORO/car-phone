@@ -18,6 +18,8 @@ canvas{width:100%;border-radius:12px;background:#000;margin-top:10px;display:blo
 .go:disabled{opacity:.45}.rm{background:#2a1416;color:#ff9d90;border:1px solid #4a2226}.row{display:flex;gap:10px}.row>div{flex:1}
 progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min-height:1.4em;margin-top:8px;font-size:15px}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.hide{display:none}.dim{color:var(--dim);font-size:13px}
+/* what happens after a tap, always in sight: it sat under the other cards, so a button seemed to do nothing */
+#status{position:sticky;bottom:10px;z-index:5;box-shadow:0 6px 24px #000c}
 </style></head><body>
 <h1>Send to your car</h1>
 <div class="sub" id="who"></div>
@@ -34,13 +36,16 @@ progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min
 <label>Fit</label><div class="seg" id="pfit"><button data-fit="whole" class="on">Whole picture</button><button data-fit="fill">Fill (crop)</button></div>
 <label>Zoom</label><input id="pz" type="range" min="1" max="4" step="0.01" value="1">
 <div class="row"><div><label>Left / right</label><input id="px" type="range" min="-1" max="1" step="0.01" value="0"></div><div><label>Up / down</label><input id="py" type="range" min="-1" max="1" step="0.01" value="0"></div></div>
-<button class="go" id="psend">Send the picture</button><button class="go rm" data-rm="pic">Remove the picture from the car</button></div>
+<button class="go" id="psend">Send the picture</button></div>
 
 <div class="card hide" id="t-clip"><h2 id="vt">A video clip for Showcase</h2><div class="dim">Up to <span id="vmax">10</span> seconds. It plays only while the car is in Park, and takes the place of the clip sent before.</div>
 <input id="vf" type="file" accept="video/*"><canvas id="vc"></canvas>
 <label>Start at <span id="vst">0.0</span> s</label><input id="vs" type="range" min="0" max="0" step="0.1" value="0">
 <label>Length <span id="vlt">10</span> s</label><input id="vl" type="range" min="1" max="10" step="0.5" value="10">
-<button class="go" id="vsend">Make the clip and send it</button><button class="go rm" data-rm="clip">Remove the clip from the car</button></div>
+<button class="go" id="vsend">Make the clip and send it</button></div>
+
+<div class="card" id="rmcard"><h2 id="rmt">Remove from the car</h2>
+<div class="row"><div><button class="go rm" data-rm="clip" style="margin-top:0">Remove video</button></div><div><button class="go rm" data-rm="pic" style="margin-top:0">Remove picture</button></div></div></div>
 
 <div class="card hide" id="wxcard"><h2>Weather in the theme</h2><div class="dim">The cluster themes show the weather where you are: rain, snow, fog, a storm, shooting stars on a clear night. Send your phone's location once so it's your weather (the car keeps it, rounded to about a kilometre; nothing else is shared). Weather data: MET Norway (CC BY 4.0).</div>
 <button class="go" id="wxsend">Use this phone's location for the weather</button></div>
@@ -48,7 +53,7 @@ progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min
 <div class="card hide" id="devcard"><h2>Logs and signal list</h2><p class="dim" id="devtext">Downloads what the car has: its signal list, or what an app recorded. The car must be on and online.</p>
 <div id="devbtns"></div></div>
 
-<div class="card"><progress id="prog" max="1" value="0" class="hide"></progress><div id="msg" class="msg dim">Pick a picture or video above, then tap Send. The car must be on and online.</div><div id="filebox"></div></div>
+<div class="card" id="status"><progress id="prog" max="1" value="0" class="hide"></progress><div id="msg" class="msg dim">Pick a picture or video above, then tap Send. The car must be on and online.</div><div id="filebox"></div></div>
 <div class="dim">Sent end to end encrypted through a relay, with a key only your car and its QR code have. Nothing is kept on this page's server.</div>
 </div>
 <script>
@@ -242,10 +247,11 @@ function put(blob, onp) { return new Promise(function (ok, no) {
   x.onerror = function () { no(new Error('No internet on this phone?')); };
   x.send(blob);
 }); }
-function waitDone(key, id, since) {
-  var end = Date.now() + 4 * 60000, seen = 0;
+// quick: the car only has to say yes (Remove), so no answer is known in 45 s, not 4 minutes with every button off
+function waitDone(key, id, since, quick) {
+  var end = Date.now() + (quick ? 45000 : 4 * 60000), seen = 0;
   return new Promise(function (ok, no) { (function poll() {
-    if (Date.now() > end) { no(new Error(seen ? 'The car started receiving it, then went quiet: its app may have restarted. Wait a minute and try a shorter clip' : 'The car did not answer. Is it on and online (Store, Settings, Wi-Fi)?')); return; }
+    if (Date.now() > end) { no(new Error(quick ? 'The car did not answer. Open ANIMOTION in the car and try again, or remove it there: Phone tab, ' + NAMES[TARGET] + ', Remove' : seen ? 'The car started receiving it, then went quiet: its app may have restarted. Wait a minute and try a shorter clip' : 'The car did not answer. Is it on and online (Store, Settings, Wi-Fi)?')); return; }
     fetch(RELAY + '/' + link.topic + '/json?poll=1&since=' + since).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); }).then(function (t) {
       var lines = t.split('\n').filter(function (l) { return l.trim(); }), done = null, got = 0;
       return Promise.all(lines.map(function (l) { var m; try { m = JSON.parse(l); } catch (e) { return null; }
@@ -297,7 +303,7 @@ function send(kind, bytes, extra, packed) {
         }).then(function () { i++; return one(); });
       }
       return one();
-    }).then(function () { say('Sent. Waiting for the car...', 'dim'); prog(0.95); return waitDone(key, id, since); });
+    }).then(function () { say('Sent. Waiting for the car...', 'dim'); prog(0.95); return waitDone(key, id, since, kind === 'clear'); });
   }).then(function () { prog(1); var where = SIZES[TARGET].name; say(kind === 'loc' ? 'Done: the car shows the weather where you are.' : kind === 'clear' ? 'Removed from the ' + where + '.' : kind === 'clip' ? 'Done: the clip plays on the ' + where + ' in Park.' : 'Done: it is on the ' + where + '.', 'ok'); },
     function (e) { prog(null); say(e.message || String(e), 'bad'); }).then(function () { busy(false); });
 }
@@ -358,10 +364,11 @@ if (!link) $('nolink').classList.remove('hide'); else {
   if (SIZES[TARGET].files) $('devcard').classList.remove('hide');
   if (TARGET === 'cluster' || TARGET === 'hud') $('wxcard').classList.remove('hide');
   if (SIZES[TARGET].data) {   // no pictures for this app: only the developer card
-    ['t-pic', 't-clip'].forEach(function (i) { $(i).classList.add('hide'); });
+    ['t-pic', 't-clip', 'rmcard'].forEach(function (i) { $(i).classList.add('hide'); });
     Array.prototype.forEach.call(document.querySelectorAll('#app > .tabs'), function (t) { t.classList.add('hide'); });
     $('msg').textContent = 'The car must be on and online.';
   }
+  $('rmt').textContent = 'Remove from the ' + SIZES[TARGET].name;
   if (TARGET !== 'cluster' && !SIZES[TARGET].data) { $('pt').textContent = 'A picture for the ' + SIZES[TARGET].name; $('vt').textContent = 'A video clip for the ' + SIZES[TARGET].name; }
 }
 Array.prototype.forEach.call(document.querySelectorAll('.rm'), function (b) { b.onclick = function () { send('clear', new Uint8Array(0), { what: b.dataset.rm }); }; });
