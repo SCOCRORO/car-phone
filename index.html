@@ -21,7 +21,10 @@ progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min
 </style></head><body>
 <h1>Send to your car</h1>
 <div class="sub" id="who"></div>
-<div class="tabs hide" id="targets"></div>
+<label id="tolabel">Send to</label><div class="tabs" id="targets" style="margin-top:6px"></div>
+<div id="addlink" class="card hide"><h2 id="addtitle"></h2><div class="dim">Each screen has its own code. Open the app on the car's centre screen, Phone tab, scan that screen's QR code, and paste its link here. It is needed only once on this phone.</div>
+<label for="addurl">Link from the QR code</label><input id="addurl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://...#2.cc..." style="width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:#0d1118;color:inherit;font:inherit">
+<button class="go" id="addsave">Save the link</button><div id="addmsg" class="msg bad" role="status"></div></div>
 <div id="nolink" class="card hide"><h2>Scan the code in the car first</h2><div class="dim">Open ANIMOTION on the car's centre screen, Phone tab, and scan its QR code with your phone's camera. (Or add the Showcase or Photo Dash theme: the code shows on the cluster.)</div></div>
 <div id="app" class="hide">
 <div class="tabs"><button data-t="pic" class="on">Picture</button><button data-t="clip">Video</button></div>
@@ -33,7 +36,7 @@ progress{width:100%;height:8px;margin-top:10px;accent-color:var(--blue)}.msg{min
 <div class="row"><div><label>Left / right</label><input id="px" type="range" min="-1" max="1" step="0.01" value="0"></div><div><label>Up / down</label><input id="py" type="range" min="-1" max="1" step="0.01" value="0"></div></div>
 <button class="go" id="psend">Send the picture</button><button class="go rm" data-rm="pic">Remove the picture from the car</button></div>
 
-<div class="card hide" id="t-clip"><h2 id="vt">A video clip for Showcase</h2><div class="dim">Up to 10 seconds. It plays on the cluster only while the car is in Park.</div>
+<div class="card hide" id="t-clip"><h2 id="vt">A video clip for Showcase</h2><div class="dim">Up to 10 seconds. It plays only while the car is in Park.</div>
 <input id="vf" type="file" accept="video/*"><canvas id="vc"></canvas>
 <label>Start at <span id="vst">0.0</span> s</label><input id="vs" type="range" min="0" max="0" step="0.1" value="0">
 <label>Length <span id="vlt">10</span> s</label><input id="vl" type="range" min="1" max="10" step="0.5" value="10">
@@ -71,6 +74,28 @@ function parse(h) {
   var k = b64u(p[2]); if (k.length !== 32) return null;
   return { topic: p[1], raw: k, target: t, relay: RELAYS[p[0]] };
 }
+var NAMES = { cluster: 'Cluster', hud: 'HUD', screen: 'Centre screen' };
+function goTo(t, l) { try { localStorage.setItem('cctarget', t); } catch (e) {} history.replaceState(null, '', location.pathname + '#' + l); location.reload(); }
+// every screen, always shown: the one in use lit, one this phone has no link for yet with a + (a tap asks for its link)
+function chips(all, cur) {
+  if (cur && !NAMES[cur]) { $('targets').classList.add('hide'); $('tolabel').classList.add('hide'); return; }
+  Object.keys(NAMES).forEach(function (t) {
+    var b = document.createElement('button'), has = !!(all[t] && parse(all[t]));
+    b.textContent = (has ? '' : '+ ') + NAMES[t]; if (t === cur) b.className = 'on'; b.setAttribute('aria-pressed', t === cur);
+    b.onclick = function () {
+      if (t === cur) { $('addlink').classList.add('hide'); return; }
+      if (has) { goTo(t, all[t]); return; }
+      $('addtitle').textContent = 'Link the ' + SIZES[t].name; $('addlink').classList.remove('hide'); $('addmsg').textContent = ''; $('addurl').value = ''; $('addurl').focus();
+    };
+    $('targets').appendChild(b);
+  });
+  $('addsave').onclick = function () {
+    var h = $('addurl').value.trim().replace(/^[^#]*#/, ''), l = null; try { l = parse(h); } catch (e) {}
+    if (!l) { $('addmsg').textContent = 'This is not a whole link from the car. Copy all of it, with the part after #'; return; }
+    all[l.target] = h; try { localStorage.setItem('cclinks', JSON.stringify(all)); } catch (e) {}
+    goTo(l.target, h);
+  };
+}
 function readLink() {
   var all = links(), h = location.hash.replace(/^#/, ''), l = parse(h), cur = null;
   try { var old = localStorage.getItem('cclink'); if (old && parse(old)) { all[parse(old).target] = old; localStorage.removeItem('cclink'); } } catch (e) {}
@@ -80,13 +105,7 @@ function readLink() {
   try { localStorage.setItem('cclinks', JSON.stringify(all)); if (cur) localStorage.setItem('cctarget', cur); } catch (e) {}
   // the link stays in the address, so a bookmark or a home-screen icon keeps working
   if (cur && all[cur]) { try { history.replaceState(null, '', location.pathname + '#' + all[cur]); } catch (e) {} }
-  // a chip for each screen this phone is linked to
-  var names = Object.keys(all);
-  if (names.length > 1) {
-    var box = $('targets'); box.classList.remove('hide');
-    ['cluster', 'hud', 'screen'].forEach(function (t) { if (!all[t]) return; var b = document.createElement('button'); b.textContent = t === 'cluster' ? 'Cluster' : t === 'hud' ? 'HUD' : 'Centre screen';
-      if (t === cur) b.className = 'on'; b.onclick = function () { try { localStorage.setItem('cctarget', t); } catch (e) {} history.replaceState(null, '', location.pathname + '#' + all[t]); location.reload(); }; box.appendChild(b); });
-  }
+  chips(all, cur);
   return cur ? parse(all[cur]) : null;
 }
 link = readLink(); if (link) RELAY = link.relay;
@@ -290,12 +309,13 @@ $('wxsend').onclick = function () {
     send('loc', new TextEncoder().encode(JSON.stringify({ lat: r2(pos.coords.latitude), lon: r2(pos.coords.longitude) })));
   }, function (e) { say(e.code === 1 ? 'Location not allowed: allow it for this page in the browser settings' : 'The phone could not find where it is', 'bad'); }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
 };
+['psend', 'vsend'].forEach(function (i) { $(i).textContent += ' to the ' + SIZES[TARGET].name; });
 $('psend').onclick = function () { var px = picPixels(); if (!px) return say('Pick a picture first', 'bad'); send('pic', px); };
 $('vsend').onclick = function () { if (!vid.src || !vid.duration) return say('Pick a video first', 'bad'); busy(true);
   makeClip().then(function (c) { return send('clip', c.bytes, { frames: c.frames }); }, function () { prog(null); busy(false); say('This phone could not read the video. Pick it again, or try a shorter one', 'bad'); }); };
 
 if (!link) $('nolink').classList.remove('hide'); else {
-  $('app').classList.remove('hide'); $('who').textContent = 'Linked to your car\'s ' + SIZES[TARGET].name + ' · ' + link.topic.slice(2, 8);
+  $('app').classList.remove('hide'); $('who').textContent = 'Sending to the ' + SIZES[TARGET].name + ' · ' + link.topic.slice(2, 8);
   if (SIZES[TARGET].files) $('devcard').classList.remove('hide');
   if (TARGET === 'cluster' || TARGET === 'hud') $('wxcard').classList.remove('hide');
   if (SIZES[TARGET].data) {   // no pictures for this app: only the developer card
